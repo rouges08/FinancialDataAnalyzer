@@ -1,83 +1,103 @@
 # Esperimenti e misure
 
-Questo documento raccoglie le misure delle prestazioni. Come stabilito in `CLAUDE.md` e in RNF-07, qui vanno **solo valori realmente misurati** eseguendo il programma, insieme a parametri e macchina. Le tabelle vuote vanno compilate copiando l'output della voce 6 del menu (benchmark).
+Questo documento raccoglie le misure delle prestazioni. Come stabilito in `CLAUDE.md` e in RNF-07, qui compaiono **solo valori realmente misurati** eseguendo il programma. Tutte le misure provengono dall'esecuzione dello script `tools/finish.ps1` del 10/12/2026 sul PC dello studente, il cui output completo è stato salvato in `tools/last-run.log` (non versionato).
 
 ## Procedura
 
-Le misure si fanno sempre in build Release, perché in Debug il compilatore non ottimizza e i tempi non sono significativi:
+Le misure si fanno in build Release, perché in Debug il compilatore non ottimizza:
 
 ```
 dotnet run --project src/FinancialDataAnalyzer -c Release
 ```
 
-Dal menu si genera prima il dataset (voce 1) con i parametri predefiniti, poi si avvia il benchmark (voce 6). Il programma esegue un giro di riscaldamento non misurato, poi ripete ogni modalità più volte e riporta le medie. Durante le misure conviene chiudere gli altri programmi pesanti, perché sottraggono core e falsano i risultati.
+Dal menu si genera il dataset (voce 1) e si avvia il benchmark (voce 6). Per ogni modalità il benchmark esegue un giro di riscaldamento non misurato e poi 3 ripetizioni, di cui riporta la media. Lo script `tools/finish.ps1` ripete automaticamente tutte le prove di questo documento.
 
 ## Macchina
 
-*(copiare la riga "Macchina:" stampata dal benchmark)*
+Microsoft Windows 10.0.28000, X64, 24 core logici, .NET 10.0.9, build Release.
 
 ## Esperimento 1 — Confronto tra le tre modalità (parametri predefiniti)
 
-Parametri: 200 titoli × 2520 giorni, 4 lettori, buffer 16, latenza simulata 0 ms, 5000 simulazioni Monte Carlo.
+Parametri: 200 titoli × 2520 giorni (504.000 barre), 4 lettori, 24 consumatori, buffer 16, latenza simulata 0 ms, 5000 simulazioni Monte Carlo, 3 ripetizioni.
 
 | Modalità | Grado | Caricamento ms | Calcolo ms | Totale ms | Speedup totale | Speedup calcolo | Efficienza |
 |---|---|---|---|---|---|---|---|
-| Sequenziale | 1 | | | | 1,00x | 1,00x | |
-| Pipeline concorrente | | | – | | | – | |
-| Parallela | | | | | | | |
+| Sequenziale | 1 | 250,2 | 197,7 | 447,9 | 1,00x | 1,00x | 100% |
+| Pipeline concorrente | 24 | 120,3 | – | 121,2 | 3,69x | – | 15% |
+| Parallela | 24 | 104,7 | 24,2 | 128,9 | 3,47x | 8,18x | 34% |
 
-Esito della verifica di correttezza: *(OK / FALLITA)*
+Esito della verifica di correttezza: **OK**, risultati identici su 200 titoli.
 
-**Cosa aspettarsi e come commentarlo.** Il calcolo degli indicatori, dominato dal VaR Monte Carlo, è CPU-bound: la modalità parallela dovrebbe ridurre il tempo di calcolo quasi in proporzione ai core *fisici*. Lo speedup resterà comunque inferiore al numero di core logici per vari motivi: overhead di creazione e coordinamento dei task, parte sequenziale non parallelizzabile (legge di Amdahl), contesa sulla memoria, hyper-threading (due core logici condividono un core fisico) e riduzione della frequenza del processore quando tutti i core lavorano. Il caricamento da disco locale, dopo il riscaldamento, legge i file dalla cache del sistema operativo e pesa poco.
+**Commento.** Con i dati su disco locale entrambe le modalità concorrenti sono circa 3,5-3,7 volte più veloci della sequenziale. Il tempo totale è ormai dominato dal caricamento (circa 100-120 ms), che ha un limite suo: l'apertura e la lettura dei file e il parsing delle righe CSV. Nella pipeline il calcolo è completamente "nascosto" dentro il caricamento. Il tempo totale (121,2 ms) è praticamente uguale all'istante in cui finisce la lettura (120,3 ms): mentre i lettori leggono, i consumatori calcolano già le serie arrivate. Questo è il vantaggio della pipeline rispetto alla modalità parallela, che fa prima tutto il caricamento e solo dopo tutto il calcolo. L'efficienza della pipeline è bassa (15%) perché 24 consumatori sono molti più di quanti ne servano: il collo di bottiglia sono i lettori, non il calcolo.
 
 ## Esperimento 2 — Scalabilità del calcolo parallelo
 
-Copiare la seconda tabella del benchmark (grado 1, 2, 4, 8, … fino ai core logici).
+| Grado | Calcolo ms | Speedup rispetto al grado 1 |
+|---|---|---|
+| 1 | 168,3 | 1,00x |
+| 2 | 85,2 | 1,98x |
+| 4 | 43,8 | 3,84x |
+| 8 | 24,3 | 6,93x |
+| 16 | 21,9 | 7,68x |
+| 24 | 21,7 | 7,76x |
 
-| Grado | Calcolo ms | Speedup calcolo | Efficienza |
-|---|---|---|---|
-| 1 | | | |
-| 2 | | | |
-| 4 | | | |
-| 8 | | | |
-| … | | | |
+Lo speedup qui è calcolato rispetto alla stessa modalità parallela con grado 1, che è il riferimento più corretto. La tabella del programma lo calcola invece rispetto alla sequenziale, i cui tempi di calcolo risultano un po' più alti (197,7 ms invece di 168,3 ms), e per questo mostra efficienze superiori al 100% con gradi bassi. La differenza dipende dal fatto che nella modalità sequenziale lettura e calcolo si alternano a ogni file: la CPU passa continuamente dal codice di I/O a quello di calcolo, e cache e predizione dei salti funzionano peggio rispetto a un ciclo di solo calcolo.
 
-**Commento.** Bisogna individuare il grado oltre il quale lo speedup smette di crescere e collegarlo al numero di core fisici della macchina. L'efficienza (speedup / grado) di norma cala al crescere del grado.
+**Commento.** Fino a 4 thread lo speedup è quasi lineare (1,98x con 2, 3,84x con 4). Con 8 cresce ancora (6,93x), poi si ferma intorno a 7,7x, anche se la macchina ha 24 core logici. Le cause probabili sono tre. Prima: i core logici non sono core fisici, perché con l'hyper-threading due thread condividono le stesse unità di calcolo, e molti processori recenti hanno anche core "efficienti" più lenti. Seconda: con 200 serie e circa 0,8 ms di lavoro ciascuna, ogni thread riceve pochi elementi, e il costo fisso di avvio e coordinamento di `Parallel.ForEach` diventa una parte significativa di soli 20 ms. Terza: si applica la legge di Amdahl, perché le parti sequenziali (avvio del ciclo, raccolta dei risultati) non si riducono aggiungendo thread. Oltre il grado 8 aggiungere thread non conviene più.
 
 ## Esperimento 3 — Effetto dell'asincronia con storage lento
 
-Si imposta "Latenza I/O simulata" a 20 ms (voce 2 del menu) e si ripete il benchmark. Con 200 file, la modalità sequenziale aspetta 200 × 20 ms = 4 secondi solo di latenza. La pipeline, con 4 lettori concorrenti, sovrappone le attese, e il tempo di latenza dovrebbe scendere a circa un quarto. Si prova poi con 1, 4 e 16 lettori.
+Parametri come nell'esperimento 1, con latenza I/O simulata di 20 ms per file.
 
-| Lettori | Sequenziale ms | Pipeline ms | Parallela ms |
-|---|---|---|---|
-| 1 | | | |
-| 4 | | | |
-| 16 | | | |
+| Modalità | Grado | Caricamento ms | Calcolo ms | Totale ms | Speedup totale |
+|---|---|---|---|---|---|
+| Sequenziale | 1 | 6046,2 | 454,7 | 6501,2 | 1,00x |
+| Pipeline concorrente (4 lettori) | 24 | 1566,2 | – | 1568,0 | 4,15x |
+| Parallela (4 lettori) | 24 | 1576,0 | 33,6 | 1609,7 | 4,04x |
 
-**Commento.** Questo esperimento mostra la differenza fra concorrenza e parallelismo. Le attese di I/O non occupano la CPU: con `async/await` il thread torna al pool mentre aspetta, quindi anche molte letture "contemporanee" non richiedono molti thread. Il `SemaphoreSlim` stabilisce quante attese possono sovrapporsi.
+**Commento.** Lo speedup totale (circa 4x) coincide con il numero di lettori concorrenti (4). Il tempo è dominato dalle attese, e il `SemaphoreSlim` permette a 4 attese di sovrapporsi. Le attese non occupano la CPU: con `await Task.Delay` il thread torna al pool mentre aspetta. È la differenza fra concorrenza, cioè sovrapporre attese, e parallelismo, cioè eseguire calcoli contemporaneamente.
 
-## Esperimento 4 — Capacità del buffer e backpressure
+Un dettaglio interessante: 200 file × 20 ms dovrebbero dare 4 secondi, ma la modalità sequenziale impiega circa 6 secondi di caricamento, cioè circa 30 ms per file. Il motivo è che su Windows il timer di sistema ha una risoluzione predefinita di circa 15,6 ms, quindi un'attesa di 20 ms viene arrotondata a due "scatti" di timer, circa 31 ms. Infatti la pipeline impiega 1566 ms ≈ 200 / 4 × 31 ms.
 
-Con latenza 0 si esegue l'analisi a pipeline (voce 3) con buffer 1, 16 e 256, osservando il valore "in coda" nella riga di avanzamento. Con buffer 1 la pipeline deve comunque terminare senza blocchi (criterio di accettazione dell'MVP), e i risultati devono essere identici.
+Anche il calcolo sequenziale con latenza risulta più lento (454,7 ms contro 197,7 ms senza latenza). Una spiegazione plausibile, non verificata con misure dedicate, è che durante le pause `Thread.Sleep` la CPU riduca la frequenza per risparmiare energia, e che al risveglio il calcolo parta a frequenza più bassa e con le cache "fredde".
 
-| Capacità buffer | Totale ms | "In coda" massimo osservato |
+La variazione del numero di lettori (1, 4, 16) non è ancora stata misurata: si ottiene cambiando il parametro 6 e ripetendo il benchmark.
+
+## Esperimento 4 — Configurazione minima e backpressure
+
+Analisi a pipeline con 1 lettore, 1 consumatore e buffer di capacità 1, su 207 file (200 validi + 7 malformati).
+
+| Configurazione | Totale ms | Esito |
 |---|---|---|
-| 1 | | |
-| 16 | | |
-| 256 | | |
+| 4 lettori, 24 consumatori, buffer 16 | 381,2 | 200 elaborati, 7 scartati |
+| 1 lettore, 1 consumatore, buffer 1 | 1038,3 | 200 elaborati, 7 scartati, nessun blocco |
+
+**Commento.** La configurazione minima è il caso più a rischio di blocchi, perché ogni stadio deve aspettare l'altro a ogni elemento. Termina comunque correttamente e con gli stessi risultati, come richiesto dai criteri di accettazione dell'MVP. È più lenta perché non c'è alcuna sovrapposizione: il lettore si ferma finché l'unico consumatore non libera l'unico posto del buffer. La riga di avanzamento ha mostrato "in coda 0" per tutta l'esecuzione, perché il consumatore svuota il buffer appena il lettore lo riempie. Le capacità intermedie (16, 256) non sono ancora state confrontate in modo sistematico.
 
 ## Esperimento 5 — Race condition sui contatori
 
-Voce 10 del menu. Va riportato il numero di incrementi persi con `count++` e i tempi delle tre versioni.
+Voce 10 del menu: 24 task × 2.000.000 incrementi = 48.000.000 attesi.
 
 | Versione | Totale | Persi | Tempo ms |
 |---|---|---|---|
-| `count++` | | | |
-| `lock` | | | |
-| `Interlocked.Increment` | | | |
+| `count++` | 5.524.527 | 42.475.473 | 10 |
+| `lock` | 48.000.000 | 0 | 2165 |
+| `Interlocked.Increment` | 48.000.000 | 0 | 565 |
 
-**Commento.** `count++` non è atomico: si scompone in lettura, somma e scrittura, e due thread possono leggere lo stesso valore, con la perdita di un incremento. `lock` è corretto ma mette i thread in fila. `Interlocked` usa un'istruzione atomica della CPU ed è per questo la scelta usata in `PipelineStats`.
+**Commento.** Con `count++` si perde l'88% degli incrementi. L'operazione si scompone in lettura, somma e scrittura, e i thread si sovrascrivono a vicenda. Il compilatore può anche tenere il contatore in un registro e scriverlo in memoria raramente, il che spiega sia la perdita enorme sia il tempo bassissimo. `lock` è corretto ma 4 volte più lento di `Interlocked`, perché i thread si mettono in fila per entrare nella sezione critica. `Interlocked.Increment` usa un'istruzione atomica della CPU ed è corretto e più veloce: per questo è la scelta usata in `PipelineStats`.
 
 ## Esperimento 6 — Robustezza
 
-Si impostano "File malformati" a 7 e si rigenera il dataset. L'analisi deve scartare esattamente i 7 file difettosi, ciascuno con il motivo corretto, ed elaborare tutti gli altri. Poi si imposta "Timeout per file" a 100 ms e "Latenza I/O simulata" a 200 ms: tutti i file devono essere scartati per timeout senza che il programma si blocchi.
+Con "File malformati" a 7 l'analisi ha scartato esattamente i 7 file difettosi, ciascuno con il motivo corretto, e ha elaborato gli altri 200:
+
+| File | Tipo | Motivo |
+|---|---|---|
+| ZBAD01_vuoto.csv | Format | file vuoto |
+| ZBAD02_solo_intestazione.csv | Validation | servono almeno 2 righe di dati, trovate 0 |
+| ZBAD03_campo_mancante.csv | Format | riga 3: attesi 6 campi, trovati 5 |
+| ZBAD04_numero_non_valido.csv | Format | riga 3: High non valido 'abc' |
+| ZBAD05_date_disordinate.csv | Validation | riga 3: date non strettamente crescenti |
+| ZBAD06_prezzo_negativo.csv | Validation | riga 3: prezzi non positivi o non finiti |
+| ZBAD07_high_minore_low.csv | Validation | riga 3: High/Low incoerenti con Open/Close |
+
+Con timeout 100 ms e latenza simulata 200 ms tutti i 207 file sono stati scartati per timeout, in 5596 ms totali, e il programma è tornato al menu senza blocchi. Il tempo conferma una scelta di progetto: il timeout parte *dopo* l'ingresso nel semaforo. Con 4 lettori e circa 100 ms a file servono 207 / 4 × ~108 ms ≈ 5,6 s. Se il timeout contasse anche l'attesa in coda, il tempo sarebbe molto più breve, ma per la ragione sbagliata: i file verrebbero scartati prima ancora di essere aperti.
