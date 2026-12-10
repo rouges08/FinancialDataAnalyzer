@@ -1,0 +1,29 @@
+# Output di compilazione .NET
+bin/
+obj/
+[Dd]ebug/
+[Rr]elease/
+*.user
+*.suo
+*.userprefs
+
+# IDE
+.vs/
+.vscode/
+.idea/
+*.swp
+
+# Test e coverage
+TestResults/
+coverage*/
+
+# Dati generati dall'applicazione (si rigenerano dal menu)
+data/
+results/
+
+# Impostazioni locali di Claude Code
+.claude/settings.local.json
+
+# Sistema
+Thumbs.db
+.DS_Store
