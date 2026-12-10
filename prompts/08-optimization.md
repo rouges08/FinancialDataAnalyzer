@@ -11,4 +11,4 @@ Riporta in `docs/EXPERIMENTS.md` SOLO misure realmente ottenute, con parametri e
 
 ---
 
-**Esito:** `docs/EXPERIMENTS.md` contiene la procedura e le tabelle da compilare con le misure reali ottenute sul PC dello studente (l'agente non dispone di .NET nel proprio ambiente e non ha inventato valori).
+**Esito:** misure reali ottenute sul PC dello studente con `tools/finish.ps1` (benchmark con parametri predefiniti e con latenza simulata di 20 ms, prove di robustezza, esperimento sulla race condition), riportate e commentate in `docs/EXPERIMENTS.md`. Restano da misurare la variazione del numero di lettori e della capacità del buffer.
