@@ -1,6 +1,6 @@
 # Architettura — FinancialDataAnalyzer
 
-*Bozza 1 — fase di Architettura. Nessuna riga di logica applicativa è stata ancora scritta: questo documento descrive la soluzione proposta perché possa essere discussa, corretta e approvata prima dell'implementazione. I codici RF/RNF rimandano a `REQUIREMENTS.md`.*
+*Versione 2 — la bozza 1 è stata approvata e implementata. Le differenze tra progetto e implementazione sono elencate nel §12. I codici RF/RNF rimandano a `REQUIREMENTS.md`.*
 
 ## 1. Visione d'insieme
 
@@ -218,3 +218,59 @@ Ogni passo corrisponde a uno o più prompt salvati in `prompts/` e si chiude con
 ## 11. Decisioni da confermare
 
 Prima di passare all'implementazione lo studente deve confermare o modificare alcune scelte. La prima riguarda le cartelle aggiuntive `Runners/` e `UI/` rispetto alla struttura suggerita dal docente. La seconda è l'uso di `double` invece di `decimal` per i prezzi, scelto per la velocità di calcolo e perché gli indicatori statistici non richiedono la precisione monetaria esatta. La terza è la lettura sincrona nella modalità sequenziale, per avere un riferimento "puro" senza alcuna concorrenza. La quarta è l'avvio di un task per ogni file limitato dal semaforo, invece di un numero fisso di task lettori che prelevano i percorsi da un canale. Entrambe le soluzioni sono corrette: la prima mostra meglio l'uso di `SemaphoreSlim` e di `Task.WhenAll`, la seconda consuma meno memoria con decine di migliaia di file. Infine vanno sciolti i punti aperti elencati in `REQUIREMENTS.md`, §9.
+
+## 12. Implementazione: differenze rispetto alla bozza 1 e verifica delle regole
+
+### 12.1 Differenze
+
+L'implementazione segue il progetto, con sei aggiustamenti emersi scrivendo il codice.
+
+**Ascoltatore della tastiera.** Lo avvia il `MainMenu` (metodo `RunCancellableAsync`) per tutte le operazioni lunghe, cioè generazione, tre modalità di analisi e benchmark, invece che il solo `PipelineRunner`. Il menu crea il `CancellationTokenSource`, passa il token all'operazione e alla fine ferma l'ascoltatore. Prima di eliminare il token attende che l'ascoltatore sia terminato, così nessun task gli sopravvive.
+
+**Chiusura dei canali.** I canali vengono chiusi con `TryComplete()` senza passare l'eccezione. Gli errori non viaggiano nel canale ma vengono raccolti dai task stessi (`Task.WhenAll` e la proprietà `Exception`), e ciò semplifica il comportamento dei consumatori, che terminano sempre in modo normale quando il canale è chiuso e vuoto.
+
+**Errori imprevisti.** Un errore imprevisto in un componente annulla l'intera esecuzione. Ogni task della pipeline è avvolto nella funzione locale `Guard`, che in caso di eccezione diversa dalla cancellazione chiama `CancelAsync()` sul token collegato dell'esecuzione. È la difesa contro lo scenario in cui un produttore resta bloccato su un canale pieno perché i consumatori sono morti.
+
+**Indicatori.** Gli indicatori sono in un unico file, `Services/Indicators/Indicators.cs`, invece che uno per file: sono classi brevi ed è più comodo leggerle insieme. Ognuna resta comunque una classe separata che implementa `IIndicator`. Si è aggiunto `MonteCarloValueAtRisk`, che usa un `Random` locale a ogni chiamata, perché `Random` non è thread-safe, con un seme derivato dal ticker tramite `StableHash`. Il risultato non dipende quindi né dal thread né dall'ordine di esecuzione.
+
+**Modalità parallela.** La modalità parallela usa l'overload di `Parallel.ForEach` che fornisce l'indice dell'elemento, così il risultato *i* va nella cella *i* dell'array.
+
+**Menu.** Il menu offre anche l'analisi sequenziale e quella parallela come voci separate, l'esportazione, l'autoverifica e l'esperimento sulla race condition (`UI/RaceConditionDemo.cs`), che mette a confronto `count++`, `lock` e `Interlocked.Increment`.
+
+### 12.2 Dove si trova ogni meccanismo
+
+| Meccanismo | File |
+|---|---|
+| `SemaphoreSlim` con `WaitAsync` + `Release` nel `finally` | `Workers/SeriesLoaderProducer.cs`, `Services/SeriesLoader.cs` (`LoadAllAsync`) |
+| Timeout con token collegato (`CreateLinkedTokenSource` + `CancelAfter`) | `Services/SeriesLoader.cs` (`LoadAsync`) |
+| `Channel<T>` limitati, backpressure, chiusura a catena | `Runners/PipelineRunner.cs`, `Workers/SeriesLoaderProducer.cs` |
+| Consumatori con `ReadAllAsync` (work pulling) | `Workers/AnalysisConsumer.cs` |
+| Proprietario unico dei risultati, senza lock | `Workers/ResultAggregator.cs` |
+| `Interlocked` e `Volatile` | `Utilities/PipelineStats.cs` |
+| `ConcurrentQueue` | `Utilities/ErrorLog.cs` |
+| `lock` (tipo `System.Threading.Lock`) sulla console | `UI/SafeConsole.cs` |
+| `PeriodicTimer` | `Workers/ProgressReporter.cs` |
+| Cancellazione cooperativa da tastiera | `Workers/KeyboardCancellationListener.cs`, `UI/MainMenu.cs` |
+| `Task.WhenAll` e raccolta delle eccezioni | `Runners/PipelineRunner.cs`, `Services/SeriesLoader.cs` |
+| `Parallel.ForEach` con `ParallelOptions` | `Runners/ParallelRunner.cs` |
+| Misure, speedup, verifica di uguaglianza | `Runners/BenchmarkRunner.cs`, `Services/ResultComparer.cs` |
+
+### 12.3 Verifica delle regole di `CLAUDE.md`
+
+La revisione finale (prompt 07) ha verificato le otto regole di concorrenza file per file, con questo esito.
+
+Nel codice non compare mai `.Result`, `.Wait()` o `GetAwaiter().GetResult()`: il programma è asincrono a partire dalle istruzioni di primo livello di `Program.cs`.
+
+Ogni metodo lungo riceve un `CancellationToken` e lo passa a `WaitAsync`, `WriteAsync`, `ReadAllAsync`, `ReadLineAsync`, `Task.Delay`, `PeriodicTimer` e `ParallelOptions`.
+
+Ogni `WaitAsync` riuscito è seguito da `try { … } finally { Release(); }`, e nessun task possiede contemporaneamente un posto del semaforo e un'attesa sul canale.
+
+L'unico `lock` del programma, escluso l'esperimento didattico, è in `SafeConsole`. Protegge solo scritture sincrone e brevi e non contiene `await` né altri lock.
+
+I canali sono tutti limitati con `FullMode.Wait` e vengono chiusi nei blocchi `finally`.
+
+I dati che passano fra i thread (`SeriesData`, `PriceBar`, `AnalysisResult`, `AppSettingsSnapshot`) sono immutabili. Gli unici dati mutabili condivisi sono i contatori, gestiti con `Interlocked`, e il registro errori, una `ConcurrentQueue`.
+
+Gli errori attesi su un file non interrompono l'elaborazione, mentre le eccezioni impreviste vengono raccolte e mostrate nella schermata finale.
+
+I benchmark si eseguono in Release, con un giro di riscaldamento, e le misure vengono riportate solo se reali (`docs/EXPERIMENTS.md`).

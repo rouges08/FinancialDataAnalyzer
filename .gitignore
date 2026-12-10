@@ -27,3 +27,6 @@ results/
 # Sistema
 Thumbs.db
 .DS_Store
+
+# Log degli script di verifica
+tools/*.log

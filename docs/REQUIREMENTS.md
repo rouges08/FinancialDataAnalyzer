@@ -1,6 +1,6 @@
 # Requisiti — FinancialDataAnalyzer
 
-*Bozza 1 — fase di Analisi. Documento da discutere e approvare prima di qualsiasi implementazione.*
+*Versione 2 — approvata la bozza 1 (fase di Analisi) e aggiornata con le decisioni prese durante l'implementazione (§9).*
 
 ## 1. Contesto e obiettivo
 
@@ -24,7 +24,7 @@ Ogni requisito ha un codice, così da poterlo citare nei prompt, nei commit e ne
 
 ### 4.1 Menu e interazione
 
-**RF-01 — Menu principale (MVP).** All'avvio il programma mostra un menu testuale numerato con queste voci: genera dataset, configura parametri, avvia analisi, avvia confronto prestazioni (benchmark), mostra ultimi risultati, esci. Una scelta non valida produce un messaggio d'errore e ripropone il menu, senza far terminare il programma.
+**RF-01 — Menu principale (MVP).** All'avvio il programma mostra un menu testuale numerato con queste voci: genera dataset, configura parametri, analisi con pipeline concorrente, analisi sequenziale, analisi parallela, confronto prestazioni (benchmark), mostra ultimi risultati, esporta risultati, autoverifica degli indicatori, esperimento sulla race condition, esci. Una scelta non valida produce un messaggio d'errore e ripropone il menu, senza far terminare il programma.
 
 **RF-02 — Configurazione dei parametri (MVP per i parametri base, Estensione per gli altri).** L'utente può visualizzare e modificare i parametri di esecuzione. Ogni valore inserito viene validato: deve essere un numero, deve stare nell'intervallo ammesso e non deve rendere incoerente la configurazione. Se il valore non è valido, il parametro mantiene il valore precedente e l'utente viene avvisato. I parametri previsti sono riportati nella tabella seguente.
 
@@ -32,14 +32,20 @@ Ogni requisito ha un codice, così da poterlo citare nei prompt, nei commit e ne
 |---|---|---|---|
 | Numero di titoli | Quanti file CSV generare | 200 | 1 – 5000 |
 | Giorni per titolo | Lunghezza di ogni serie | 2520 (≈10 anni di borsa) | 50 – 20000 |
-| Cartella dati | Dove leggere e scrivere i CSV | `./data` | percorso valido |
+| File malformati | File difettosi aggiunti al dataset (RF-04) | 0 | 0 – 50 |
+| Seme casuale | Rende ripetibile la generazione del dataset | 42 | intero ≥ 0 |
+| Cartella dati | Dove leggere e scrivere i CSV | `data` | percorso valido |
 | Lettori concorrenti | Massimo numero di file letti insieme (`SemaphoreSlim`) | 4 | 1 – 64 |
 | Consumatori | Numero di worker che calcolano gli indicatori | numero di core logici | 1 – 64 |
-| Capacità del buffer | Dimensione del canale limitato tra lettori e consumatori | 16 | 1 – 1024 |
-| Timeout per file | Tempo massimo per caricare un singolo file | 5 s | 100 ms – 60 s |
+| Capacità del buffer | Dimensione dei canali limitati | 16 | 1 – 1024 |
+| Timeout per file | Tempo massimo per caricare un singolo file | 5000 ms | 100 – 60000 ms |
+| Latenza I/O simulata | Attesa aggiunta alla lettura di ogni file, per simulare uno storage lento | 0 ms | 0 – 5000 ms |
 | Grado di parallelismo | `MaxDegreeOfParallelism` per la modalità parallela | numero di core logici | 1 – 64 |
-| Finestre indicatori | Periodo di SMA, EMA, RSI, volatilità | 20 / 20 / 14 / 20 | 2 – 250 |
-| Seme casuale | Rende ripetibile la generazione del dataset | 42 | intero |
+| SMA breve / SMA lunga | Periodi delle medie mobili (la breve deve essere minore della lunga) | 20 / 50 | 2 – 250 / 3 – 500 |
+| EMA, RSI | Periodi degli indicatori | 20, 14 | 2 – 250 |
+| Finestra volatilità | Giorni su cui si calcola la volatilità | 252 | 2 – 5000 |
+| Simulazioni Monte Carlo, orizzonte VaR | Parametri del Value at Risk | 5000, 21 giorni | 100 – 100000, 1 – 252 |
+| Ripetizioni del benchmark | Misure mediate per ogni modalità | 3 | 1 – 20 |
 
 ### 4.2 Dataset
 
@@ -64,6 +70,7 @@ Ogni requisito ha un codice, così da poterlo citare nei prompt, nei commit e ne
 | Volatilità annualizzata | Deviazione standard dei rendimenti logaritmici giornalieri moltiplicata per √252 |
 | Massimo drawdown | Massima perdita percentuale da un picco al minimo successivo |
 | Segnale di incrocio | Ultimo incrocio tra SMA breve e SMA lunga (rialzista o ribassista) |
+| VaR 95% Monte Carlo | Perdita sull'orizzonte scelto superata solo nel 5% di molte simulazioni ottenute ripescando a caso i rendimenti storici; è l'indicatore più pesante per la CPU |
 
 **RF-08 — Analisi in modalità pipeline concorrente (MVP).** La voce "avvia analisi" elabora l'intero dataset con una pipeline produttori-consumatori. I produttori caricano i file in modo asincrono e mettono le serie in un buffer di capacità limitata. Più consumatori prelevano le serie dal buffer e calcolano gli indicatori. Un aggregatore raccoglie i risultati. Durante l'elaborazione la console mostra in tempo reale l'avanzamento: file letti, file in attesa nel buffer, serie elaborate, errori e tempo trascorso.
 
@@ -123,6 +130,6 @@ Non fanno parte del progetto i dati reali di borsa scaricati da Internet, i prez
 
 L'MVP si considera completato quando valgono tutte queste condizioni. Il progetto compila senza errori con `dotnet build`. Dal menu si può generare un dataset di default e avviare l'analisi in modalità pipeline. L'analisi elabora tutti i file validi e scarta con un messaggio quelli non validi. Premendo `Esc` durante l'analisi il programma si ferma in modo ordinato e torna al menu. La schermata finale mostra conteggi, tempi e classifica. Infine, ripetendo l'analisi con 1 lettore, 1 consumatore e buffer 1, il programma termina comunque, senza blocchi, e produce gli stessi risultati.
 
-## 9. Punti aperti da decidere con lo studente
+## 9. Decisioni prese sui punti aperti
 
-Restano da decidere quattro punti. Primo, se aggiungere un progetto di test (xUnit) per gli indicatori, oppure verificarli con una voce di menu "autoverifica" che li confronta con valori calcolati a mano: la prima strada è più professionale ma aggiunge una dipendenza NuGet, che va chiesta. Secondo, se la modalità parallela debba includere anche il caricamento dei file o soltanto il calcolo; la proposta attuale è soltanto il calcolo, così il confronto con la versione sequenziale è più pulito. Terzo, se il segnale di incrocio delle medie mobili sia interessante o vada tolto per semplicità. Quarto, se l'esportazione dei risultati (RF-14) vada fatta o lasciata come idea.
+I punti aperti della bozza 1 sono stati sciolti così (vedi `prompts/02-architecture.md`). Gli indicatori vengono verificati con una voce di menu "Autoverifica", che confronta i risultati con valori calcolati a mano su serie piccole: in questo modo non serve alcuna dipendenza NuGet. La modalità parallela parallelizza soltanto il calcolo, mentre il caricamento resta asincrono con lo stesso semaforo delle altre modalità: così il confronto con la versione sequenziale isola l'effetto del parallelismo sulla CPU. Il segnale di incrocio è stato mantenuto e l'esportazione CSV (RF-14) è stata realizzata. Sono state aggiunte due cose non previste nella bozza. La prima è il VaR Monte Carlo, perché senza un indicatore pesante il calcolo durava pochi millisecondi e lo speedup non era misurabile. La seconda è la latenza I/O simulata, che permette di osservare il vantaggio dell'asincronia anche su un disco locale veloce.

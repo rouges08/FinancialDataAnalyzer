@@ -49,7 +49,7 @@ Il progetto procede per fasi, nell'ordine: **Analisi → Architettura → MVP �
 3. Prima di modificare più di un file, presenta un piano e attendi conferma.
 4. Al termine di ogni passo mostra il riepilogo dei file creati o modificati e il risultato della compilazione (`dotnet build`) e, quando previsti, dei test.
 
-Fase attuale: **Analisi e Architettura approvate dallo studente (bozza 1). Prossima fase: MVP — base (vedi `docs/ARCHITECTURE.md`, §10). Nessuna logica applicativa ancora scritta.**
+Fase attuale: **Implementazione completata (MVP, estensione, parallelo, benchmark, documentazione). Da fare: compilazione e verifica sul PC dello studente, misure reali in `docs/EXPERIMENTS.md`, revisione dello studente in vista dell'orale.**
 
 Repository remoto: `https://github.com/rouges08/FinancialDataAnalyzer` (privato), branch `main`.
 
