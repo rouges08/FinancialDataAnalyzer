@@ -20,4 +20,8 @@ Questo file registra, fase per fase, come è stato usato l'agente AI (Claude), q
 
 **Decisioni prese dall'agente, da rivedere dallo studente:** elencate in `prompts/02-architecture.md` e in `docs/REQUIREMENTS.md` §9.
 
-**Compiti dello studente:** compilare ed eseguire, verificare il comportamento con l'autoverifica e gli esperimenti, compilare `EXPERIMENTS.md`, studiare il codice e la spiegazione fornita dall'agente, essere in grado di giustificare ogni scelta.
+**Compiti dello studente:** compilare ed eseguire, verificare il comportamento con l'autoverifica e gli esperimenti, completare le misure ancora mancanti in `EXPERIMENTS.md`, studiare il codice e la spiegazione fornita dall'agente, essere in grado di giustificare ogni scelta.
+
+### Verifica sul PC dello studente (10/12/2026)
+
+Lo script `tools/finish.ps1`, avviato dallo studente, ha compilato il progetto al primo tentativo (0 errori, 0 avvisi). Ha superato le 19 verifiche dell'autoverifica e confermato che le tre modalità producono risultati identici. Ha eseguito le prove di robustezza (7 file malformati scartati con il motivo corretto, configurazione 1/1/1 senza blocchi, timeout su tutti i file senza blocchi) e due benchmark. Le misure ottenute sono riportate e commentate in `docs/EXPERIMENTS.md`. Non è stato necessario correggere il codice dopo la prima compilazione.
